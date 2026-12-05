@@ -25,9 +25,10 @@ await como(db, SUP, `insert into pedidos_usuario_permisos values($1,'crear_clien
 bien(!(await perms(LET)).includes('crear_clientas'), 'a Leticia se le quitó "crear clientas"')
 bien((await perms(MAN)).includes('crear_clientas'), 'Manuel la conserva')
 
+const TOTAL = (await db.query(`select count(*)::int n from pedidos_permisos`)).rows[0].n
 // Y que de verdad se aplique, no solo en la lista
 const { rows: r1 } = await como(db, LET, `select count(*)::int n from pedidos_permisos`)
-bien(r1[0].n === 14, 'Leticia sigue entrando normal')
+bien(r1[0].n === TOTAL, 'Leticia sigue entrando normal')
 await como(db, SUP, `delete from pedidos_usuario_permisos where profile_id=$1 and permiso='crear_clientas'`, [LET])
 bien((await perms(LET)).includes('crear_clientas'), 'al borrar lo propio vuelve a mandar su rol')
 
@@ -36,5 +37,5 @@ let negado = false
 try { await como(db, MAN, `insert into pedidos_usuario_permisos values($1,'productos',true)`, [MAN]) } catch { negado = true }
 const tras = await perms(MAN)
 bien(negado || !tras.includes('productos'), 'Manuel NO puede darse permisos a sí mismo')
-bien((await perms(SUP)).length === 14, 'el supremo mantiene los 14')
+bien((await perms(SUP)).length === TOTAL, 'el supremo mantiene todos los permisos')
 console.log(`\nResultado: ${ok} bien, ${mal} fallas`)

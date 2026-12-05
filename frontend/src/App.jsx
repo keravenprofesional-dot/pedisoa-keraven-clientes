@@ -35,12 +35,14 @@ const Solicitudes = lazy(() => import('./screens/admin/Solicitudes'))
 const Promociones = lazy(() => import('./screens/admin/Promociones'))
 const Estadisticas = lazy(() => import('./screens/admin/Estadisticas'))
 const Pagos = lazy(() => import('./screens/admin/Pagos'))
+const Cartera = lazy(() => import('./screens/admin/Cartera'))
 
 const PANTALLAS = {
   '/admin/resumen': Dashboard,
   '/admin/estadisticas': Estadisticas,
   '/admin/pedidos': OrdersBoard,
   '/admin/pagos': Pagos,
+  '/admin/cartera': Cartera,
   '/admin/seguimiento': SeguimientoAdmin,
   '/admin/despacho': Dispatch,
   '/admin/clientas': Clients,

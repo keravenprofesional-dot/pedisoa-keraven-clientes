@@ -1,4 +1,4 @@
-import { LayoutDashboard, Package, Users, ShoppingCart, Truck, Settings, UserCog, KeyRound, Route, Inbox, Megaphone, BarChart3, Landmark } from 'lucide-react'
+import { LayoutDashboard, Package, Users, ShoppingCart, Truck, Settings, UserCog, KeyRound, Route, Inbox, Megaphone, BarChart3, Landmark, Wallet } from 'lucide-react'
 
 // Pantallas del panel y qué hace falta para verlas.
 //   permiso: alguno de estos (lista) basta
@@ -9,6 +9,7 @@ export const MENU_ADMIN = [
   { to: '/admin/estadisticas', icon: BarChart3, label: 'Estadísticas', permiso: ['ver_resumen'], novedad: 'estadisticas' },
   { to: '/admin/pedidos', icon: ShoppingCart, label: 'Pedidos', permiso: ['ver_pedidos'], novedad: 'pedidos' },
   { to: '/admin/pagos', icon: Landmark, label: 'Pagos', permiso: ['registrar_pagos'], novedad: 'pagos' },
+  { to: '/admin/cartera', icon: Wallet, label: 'Cartera', permiso: ['cartera_ver', 'cartera_operar', 'cartera_admin'] },
   { to: '/admin/seguimiento', icon: Route, label: 'Seguimiento', permiso: ['ver_pedidos', 'despacho', 'cambiar_estado'] },
   { to: '/admin/despacho', icon: Truck, label: 'Despacho', permiso: ['despacho'] },
   { to: '/admin/clientas', icon: Users, label: 'Clientes', permiso: ['ver_clientas', 'crear_clientas'] },

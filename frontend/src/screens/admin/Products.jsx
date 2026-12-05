@@ -7,7 +7,7 @@ import CampoFoto from '../../components/CampoFoto'
 import { codigoUnico, normalizar } from '../../utils/codigoProducto'
 import { agruparCatalogo, etiquetaTamano } from '../../utils/ordenProducto'
 
-const vacio = { codigo: '', nombre: '', descripcion: '', precio: '', seccion: '', disponible: true, foto_url: null }
+const vacio = { codigo: '', nombre: '', descripcion: '', precio: '', costo: '', seccion: '', disponible: true, foto_url: null }
 const SIN_SECCION = 'Sin sección'
 
 // Nombres de columna que se aceptan en el Excel (en cualquier orden).
@@ -28,6 +28,8 @@ const aNumero = (v) => {
 export default function Products() {
   const [products, setProducts] = useState([])
   const [categories, setCategories] = useState([])
+  // Lo que le cuesta cada producto a Keraven (tabla aparte: las clientas no la ven).
+  const [costos, setCostos] = useState({})
   const [busqueda, setBusqueda] = useState('')
   const [form, setForm] = useState(vacio)
   const [editando, setEditando] = useState(null) // null | 'nuevo' | id
@@ -49,6 +51,8 @@ export default function Products() {
     ])
     setProducts(p || [])
     setCategories(c || [])
+    const { data: cs } = await supabase.from('producto_costos').select('product_id, costo')
+    setCostos(Object.fromEntries((cs || []).map((x) => [x.product_id, Number(x.costo)])))
     setMarcados(new Set())
   }
 
@@ -60,6 +64,8 @@ export default function Products() {
     setAviso('')
     const precio = aNumero(form.precio) ?? 0
     if (!form.nombre.trim()) return setAviso('Escribe el nombre del producto')
+    const costo = String(form.costo ?? '').trim() === '' ? null : aNumero(form.costo)
+    if (String(form.costo ?? '').trim() !== '' && (costo == null || costo < 0)) return setAviso('El costo no es válido')
     const datos = {
       nombre: form.nombre.trim(),
       codigo: form.codigo.trim() || null,
@@ -69,10 +75,14 @@ export default function Products() {
       disponible: form.disponible !== false,
       categoria_id: await idDeSeccion(form.seccion),
     }
-    const { error } = editando === 'nuevo'
-      ? await supabase.from('products').insert(datos)
-      : await supabase.from('products').update(datos).eq('id', editando)
+    const { data: guardado, error } = editando === 'nuevo'
+      ? await supabase.from('products').insert(datos).select('id').single()
+      : await supabase.from('products').update(datos).eq('id', editando).select('id').single()
     if (error) return setAviso(error.code === '23505' ? `Ya hay otro producto con el código ${datos.codigo}` : 'No se pudo guardar')
+    if (costo != null && costo !== costos[guardado.id]) {
+      const { error: e2 } = await supabase.from('producto_costos').upsert({ product_id: guardado.id, costo })
+      if (e2) return setAviso('El producto se guardó, pero el costo no: ' + e2.message)
+    }
     setEditando(null); setForm(vacio); cargar()
   }
 
@@ -102,7 +112,7 @@ export default function Products() {
     if (p === 'nuevo') { setForm(vacio); setEditando('nuevo'); return }
     setForm({
       codigo: p.codigo || '', nombre: p.nombre, descripcion: p.descripcion || '',
-      precio: String(p.precio ?? ''), seccion: seccionDe(p) === SIN_SECCION ? '' : seccionDe(p),
+      precio: String(p.precio ?? ''), costo: costos[p.id] != null ? String(costos[p.id]) : '', seccion: seccionDe(p) === SIN_SECCION ? '' : seccionDe(p),
       disponible: p.disponible !== false, foto_url: p.foto_url || null,
     })
     setEditando(p.id)
@@ -404,6 +414,12 @@ export default function Products() {
           <label className="text-sm">Precio (RD$)
             <input inputMode="decimal" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2" />
           </label>
+          <label className="text-sm">Costo (RD$) <span className="text-xs text-gray-400">· lo que te cuesta; el cliente no lo ve</span>
+            <input inputMode="decimal" value={form.costo} onChange={(e) => setForm({ ...form, costo: e.target.value })} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2" />
+            {aNumero(form.costo) > 0 && aNumero(form.precio) > 0 && (
+              <span className="mt-1 block text-xs text-gray-500">Ganancia por unidad: {formatMoney(aNumero(form.precio) - aNumero(form.costo))} ({Math.round(((aNumero(form.precio) - aNumero(form.costo)) / aNumero(form.precio)) * 100)} %)</span>
+            )}
+          </label>
           <label className="text-sm md:col-span-2">Descripción (la que lee el cliente)
             <textarea rows={2} placeholder="Ej. Shampoo nutritivo de coco, para uso diario." value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2" />
           </label>
@@ -455,6 +471,7 @@ export default function Products() {
                   <span className="flex-1 min-w-[10rem]">{p.nombre}</span>
                   <span className={`w-28 text-right ${Number(p.precio) ? '' : 'text-amber-600 text-sm'}`}>
                     {Number(p.precio) ? formatMoney(p.precio) : 'sin precio'}
+                    <span className={`block text-[11px] ${costos[p.id] != null ? 'text-gray-500' : 'text-amber-600'}`}>{costos[p.id] != null ? `costo ${formatMoney(costos[p.id])}` : 'sin costo'}</span>
                   </span>
                   <button
                     onClick={() => alternarDisponible(p)}
