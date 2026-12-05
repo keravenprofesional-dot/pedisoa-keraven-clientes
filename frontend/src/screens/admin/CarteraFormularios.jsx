@@ -60,7 +60,7 @@ const opcionCuenta = (c) => <option key={c.id} value={c.id}>{c.nombre} — {form
 export function VentanaGasto({ cuentas, alCerrar }) {
   const { profile } = useAuth()
   const [clave] = useState(nuevaClave)
-  const [f, setF] = useState({ cuenta: '', monto: '', fecha: hoyRD(), descripcion: '', responsable: profile?.full_name || '', referencia: '' })
+  const [f, setF] = useState({ cuenta: '', monto: '', fecha: hoyRD(), descripcion: '', responsable: profile?.full_name || '', referencia: '', itbis: '' })
   const [archivo, setArchivo] = useState(null)
   const [error, setError] = useState('')
   const [ocupado, setOcupado] = useState(false)
@@ -73,13 +73,14 @@ export function VentanaGasto({ cuentas, alCerrar }) {
     if (!montoValido(f.monto)) return setError('Escribe un monto válido (hasta 2 decimales)')
     if (num(f.monto) > Number(c.saldo)) return setError(`La cuenta solo tiene ${formatMoney(c.saldo)}`)
     if (!f.descripcion.trim()) return setError('Escribe en qué se gastó')
+    if (f.itbis !== '' && (!montoValido(f.itbis) || num(f.itbis) > num(f.monto))) return setError('El ITBIS de la compra no es válido')
     if (!window.confirm(`¿Registrar el gasto de ${formatMoney(num(f.monto))} desde «${c.nombre}»?\nUna vez guardado no se edita: solo se puede revertir.`)) return
     setOcupado(true)
     try {
       const ruta = archivo ? await subirComprobante(archivo) : null
       const { data, error: e } = await supabase.rpc('cartera_gasto', {
         p_cuenta: c.id, p_monto: num(f.monto), p_fecha: f.fecha, p_descripcion: f.descripcion,
-        p_responsable: f.responsable, p_referencia: f.referencia, p_comprobante: ruta, p_clave: clave,
+        p_responsable: f.responsable, p_referencia: f.referencia, p_comprobante: ruta, p_clave: clave, p_itbis: f.itbis === '' ? 0 : num(f.itbis),
       })
       if (e) throw e
       if (data?.estado === 'pendiente') alert('El gasto quedó esperando la aprobación del administrador.')
@@ -101,6 +102,10 @@ export function VentanaGasto({ cuentas, alCerrar }) {
         <Campo t="Responsable"><input value={f.responsable} onChange={pon('responsable')} maxLength={80} className={caja} /></Campo>
         <Campo t="Nº de comprobante"><input value={f.referencia} onChange={pon('referencia')} maxLength={80} className={caja} placeholder="Opcional" /></Campo>
       </div>
+      <Campo t="ITBIS de esta compra (RD$)" ayuda="Opcional. Se le resta al ITBIS de las ventas del mes, aunque la compra no tenga comprobante fiscal.">
+        <span className="flex gap-2"><input inputMode="decimal" value={f.itbis} onChange={pon('itbis')} className={caja} placeholder="0.00" />
+          <button type="button" onClick={() => montoValido(f.monto) && setF({ ...f, itbis: (Math.round(num(f.monto) * 18 / 118 * 100) / 100).toFixed(2) })} className="shrink-0 rounded-lg border border-gray-300 px-3 text-xs font-semibold text-gray-600">Calcular 18 %</button></span>
+      </Campo>
       <Campo t="Foto o PDF del comprobante" ayuda="Opcional. Se guarda en privado: solo lo ve quien tiene permiso de la cartera.">
         <span className="flex items-center gap-2 rounded-lg border border-dashed border-gray-300 px-3 py-2 text-sm text-gray-600">
           <Paperclip size={15} /> <span className="truncate">{archivo ? archivo.name : 'Elegir archivo'}</span>
@@ -240,7 +245,7 @@ export function VentanaReparto({ id: idInicial, cuentas, sinRepartir, alCerrar }
     // Todas las cuentas activas, aunque el borrador no las traiga (para poder darles algo a mano).
     setLineas(cuentas.map((c) => {
       const l = ls.find((x) => x.cuenta_id === c.id)
-      return { cuenta_id: c.id, nombre: c.nombre, porcentaje: Number(l?.porcentaje || 0), monto_fijo: Number(l?.monto_fijo || 0), monto: String(Number(l?.monto || 0).toFixed(2)) }
+      return { cuenta_id: c.id, nombre: c.nombre, impuesto: c.impuesto, porcentaje: Number(l?.porcentaje || 0), monto_fijo: Number(l?.monto_fijo || 0), monto: String(Number(l?.monto || 0).toFixed(2)) }
     }))
   }
   useEffect(() => { if (id) cargar(id) }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -298,7 +303,7 @@ export function VentanaReparto({ id: idInicial, cuentas, sinRepartir, alCerrar }
           <input inputMode="decimal" value={base} onChange={(e) => setBase(e.target.value)} className={caja} />
         </Campo>
         <div className="mb-3 grid grid-cols-2 gap-2 text-sm">
-          {[['regla', 'Según la regla', 'Montos fijos primero; los porcentajes, sobre lo que queda.'], ['mano', 'A mano', 'Tú pones cuánto va a cada cuenta.']].map(([k, t, d]) => (
+          {[['regla', 'Según la regla', 'Primero los impuestos y los montos fijos; los porcentajes, sobre lo que queda.'], ['mano', 'A mano', 'Tú pones cuánto va a cada cuenta.']].map(([k, t, d]) => (
             <button key={k} onClick={() => setModo(k)} className={`rounded-xl border p-3 text-left ${modo === k ? 'border-oro bg-crema' : 'border-gray-200'}`}>
               <span className="block font-semibold text-tinta">{t}</span><span className="text-xs text-gray-500">{d}</span>
             </button>
@@ -326,6 +331,7 @@ export function VentanaReparto({ id: idInicial, cuentas, sinRepartir, alCerrar }
               <li key={l.cuenta_id} className="flex items-center gap-3 px-3 py-2">
                 <span className="min-w-0 flex-1 text-sm">
                   {l.nombre}
+                  {l.impuesto && <span className="block text-[11px] text-oroprof">Impuesto: se aparta primero</span>}
                   {(l.porcentaje > 0 || l.monto_fijo > 0) && (
                     <span className="block text-[11px] text-gray-400">{l.monto_fijo > 0 && `${formatMoney(l.monto_fijo)} fijo`}{l.monto_fijo > 0 && l.porcentaje > 0 && ' + '}{l.porcentaje > 0 && `${l.porcentaje} %`}</span>
                   )}

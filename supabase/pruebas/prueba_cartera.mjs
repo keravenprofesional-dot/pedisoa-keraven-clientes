@@ -40,12 +40,15 @@ const sinRep = async () => N((await q(`select cartera_sin_repartir() s`)).rows[0
 const total = async () => { const r = await res(); return N(r.disponible) }
 
 console.log('0) Arranque: las 4 cuentas del dueño, 10 % cada una')
-const iniciales = (await q(`select nombre from cartera_cuentas order by orden`)).rows.map((r) => r.nombre)
+const iniciales = (await q(`select nombre from cartera_cuentas where impuesto is null order by orden`)).rows.map((r) => r.nombre)
 bien(iniciales.join('|') === 'Capital|Gastos fijos|Fondo de paz|Lo tuyo', `Capital, Gastos fijos, Fondo de paz y Lo tuyo (${iniciales.join(', ')})`)
 const r10 = (await q(`select c.nombre, l.porcentaje from cartera_regla_lineas l join cartera_cuentas c on c.id = l.cuenta_id`)).rows
 bien(r10.length === 4 && r10.every((x) => Number(x.porcentaje) === 10), 'regla del dueño: 10 % a cada una (40 %); el 60 % queda sin repartir')
 // Para las pruebas se desactivan esas 4 y se arman las cuentas del ejemplo del pedido.
 for (const n of iniciales) await como(db, SUP, `select cartera_borrar_cuenta(id) from cartera_cuentas where nombre=$1`, [n])
+// Las cuentas de impuestos se apagan aquí y se prueban en la sección 18.
+const IMPUESTOS = (await q(`select id, nombre, descripcion from cartera_cuentas where impuesto is not null`)).rows
+for (const c of IMPUESTOS) await como(db, SUP, `select cartera_guardar_cuenta($1,$2,$3,false)`, [c.id, c.nombre, c.descripcion])
 const EJ = [['Compra de mercancía', 35], ['Gastos operativos', 15], ['Pago de empleados', 10], ['Publicidad y marketing', 5], ['Transporte y combustible', 0],
   ['Pago de deudas', 10], ['Ahorros del negocio', 10], ['Fondo de emergencia', 5], ['Ganancias', 10]]
 for (const [n] of EJ) await como(db, SUP, `select cartera_guardar_cuenta(null,$1,'Cuenta de prueba')`, [n])
@@ -307,6 +310,43 @@ await como(db, SUP, `select cartera_guardar_impuestos(181, 350)`)
 bien(N((await val(SUP, `select cartera_impuestos($1)`, [MES])).residuos) === 350, 'residuos sólidos se guardan')
 await falla(async () => como(db, OPE, `select cartera_guardar_impuestos(1, 1)`), 'otro del personal no cambia los montos', 'administrador')
 await falla(async () => como(db, NADA, `select cartera_impuestos($1)`, [MES]), 'sin permiso no ve los impuestos', 'permiso')
+
+
+console.log('\n18) Impuestos en cuentas aparte y el ITBIS de las compras')
+bien(IMPUESTOS.length === 3, `hay 3 cuentas de impuestos (${IMPUESTOS.map((c) => c.nombre).join(', ')})`)
+for (const c of IMPUESTOS) await como(db, SUP, `select cartera_guardar_cuenta($1,$2,$3,true)`, [c.id, c.nombre, c.descripcion])
+const o18 = await pedir(10)
+await cobro(o18.id, 11800 + 1180 - (await sinRep()) > 0 ? 11800 + 1180 - (await sinRep()) : 0.01, HOY)
+const ri1 = await val(ADM, `select cartera_preparar_reparto(11800)`)
+const LI = await lineas(ri1)
+bien(LI['ITBIS por pagar'] === 1800, `ITBIS apartado primero: 11,800 × 18/118 = 1,800 (${LI['ITBIS por pagar']})`)
+bien(LI['Anticipo'] === 181, `anticipo del mes: 181 (${LI['Anticipo']})`)
+bien(LI['Residuos sólidos'] === 350, `residuos del mes: 350 (${LI['Residuos sólidos']})`)
+const pctMerc = N((await q(`select l.porcentaje from cartera_regla_lineas l join cartera_cuentas c on c.id=l.cuenta_id where c.nombre='Compra de mercancía' and l.regla_id=(cartera_regla_vigente(cartera_hoy())).id`)).rows[0]?.porcentaje || 0)
+const resto18 = 11800 - 1800 - 181 - 350
+bien(Object.entries(LI).filter(([n]) => !['ITBIS por pagar', 'Anticipo', 'Residuos sólidos'].includes(n)).reduce((s, [, v]) => s + v, 0) <= resto18 + 0.001, `las demás cuentas se reparten de lo que queda después de impuestos (${resto18})`)
+await como(db, ADM, `select cartera_confirmar_reparto($1)`, [ri1])
+const ri2 = await val(ADM, `select cartera_preparar_reparto(1180)`)
+const LI2 = await lineas(ri2)
+bien(LI2['ITBIS por pagar'] === 180 && LI2['Anticipo'] === 0 && LI2['Residuos sólidos'] === 0, 'segundo reparto del mes: solo ITBIS; anticipo y residuos ya estaban apartados')
+await como(db, ADM, `select cartera_confirmar_reparto($1)`, [ri2])
+bien(await saldo('ITBIS por pagar') === 1980 && await saldo('Anticipo') === 181 && await saldo('Residuos sólidos') === 350, 'saldos: ITBIS 1,980 · anticipo 181 · residuos 350')
+
+const antes18 = await val(SUP, `select cartera_impuestos($1)`, [MES])
+bien(N(antes18.apartado.itbis.saldo) === 1980, 'la pestaña Impuestos muestra lo apartado en la cuenta ITBIS')
+const merc = await cta('Compra de mercancía')
+await falla(async () => como(db, OPE, `select cartera_gasto($1,100,null,'Mal',null,null,null,null,150)`, [merc]), 'el ITBIS no puede pasar del monto', 'mayor que el monto')
+await falla(async () => como(db, OPE, `select cartera_gasto($1,100,null,'Mal',null,null,null,null,-1)`, [merc]), 'el ITBIS no puede ser negativo', 'no es válido')
+const gi = (await como(db, OPE, `select * from cartera_gasto($1,1180,null,'Compra de cajas sin comprobante',null,null,null,null,180)`, [merc])).rows[0]
+const imp18 = await val(SUP, `select cartera_impuestos($1)`, [MES])
+bien(N(imp18.itbis_compras) === 180 && N(imp18.compras) === 1, 'la compra sin comprobante fiscal resta su ITBIS (180)')
+bien(N(imp18.itbis) === Math.max(Math.round((N(imp18.itbis_ventas) - 180) * 100) / 100, 0), `ITBIS a pagar = ventas ${imp18.itbis_ventas} − compras 180 = ${imp18.itbis}`)
+bien(N(imp18.total_dgii) === N(imp18.itbis) + N(imp18.anticipo), 'total DGII usa el ITBIS ya restado')
+await falla(async () => q(`update cartera_operaciones set itbis = 1 where id=$1`, [gi.id]), 'el ITBIS de un gasto hecho no se cambia', 'no se puede cambiar')
+await como(db, SUP, `select cartera_revertir($1,'Prueba')`, [gi.id])
+bien(N((await val(SUP, `select cartera_impuestos($1)`, [MES])).itbis_compras) === 0, 'un gasto revertido ya no resta ITBIS')
+await falla(async () => como(db, SUP, `select cartera_borrar_cuenta($1)`, [await cta('Anticipo')]), 'una cuenta de impuesto no se borra', 'no se borra')
+bien((await res()).cuentas.find((c) => c.nombre === 'ITBIS por pagar').impuesto === 'itbis', 'el resumen marca qué cuenta es de impuesto')
 
 console.log(`\n${ok} bien, ${mal} mal`)
 process.exit(mal ? 1 : 0)

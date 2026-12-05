@@ -53,7 +53,9 @@ export default function CarteraImpuestos({ admin }) {
             <Renglon titulo="ITBIS (formulario IT-1)" monto={d.itbis} vence={d.itbis_vence}>
               Vendiste <b>{formatMoney(d.vendido)}</b> en productos ({d.pedidos} pedido{Number(d.pedidos) === 1 ? '' : 's'}, sin cancelados, ya con descuentos).
               Como el precio trae el ITBIS incluido, el ITBIS es {formatMoney(d.vendido)} × 18 ÷ 118 = <b>{formatMoney(d.itbis)}</b>.
-              Lo tuyo sin ITBIS: {formatMoney(d.sin_itbis)}.
+              Eso es {formatMoney(d.itbis_ventas)} de ITBIS en ventas.
+              {Number(d.itbis_compras) > 0 ? <> Menos el ITBIS que pagaste en {d.compras} compra{Number(d.compras) === 1 ? '' : 's'}: −{formatMoney(d.itbis_compras)}.</> : ' No has anotado ITBIS de compras este mes (se anota al registrar cada gasto).'}
+              {Number(d.saldo_a_favor) > 0 && <> Te queda <b>{formatMoney(d.saldo_a_favor)}</b> a favor.</>}
             </Renglon>
             <Renglon titulo="Anticipo del Impuesto sobre la Renta" monto={d.anticipo} vence={d.anticipo_vence}>
               Monto fijo que te indicó la DGII. Se paga cada mes, aunque vendas poco.
@@ -65,6 +67,21 @@ export default function CarteraImpuestos({ admin }) {
               <span>Total del mes (DGII + ayuntamiento)</span><span className="tabular-nums">{formatMoney(d.total_mes)}</span>
             </div>
           </section>
+          {d.apartado && Object.keys(d.apartado).length > 0 && (
+            <section className="rounded-2xl border border-gray-100 bg-white p-4">
+              <p className="mb-2 text-sm font-semibold text-tinta">Apartado en las cuentas de impuestos</p>
+              {[['itbis', d.itbis], ['anticipo', d.anticipo], ['residuos', d.residuos]].filter(([k]) => d.apartado[k]).map(([k, debe]) => {
+                const a = d.apartado[k], dif = Number(a.saldo) - Number(debe)
+                return (
+                  <p key={k} className="flex justify-between gap-3 border-t border-gray-100 py-1.5 text-sm first-of-type:border-t-0">
+                    <span>{a.nombre}{!a.activa && ' (desactivada)'}</span>
+                    <span className="tabular-nums">{formatMoney(a.saldo)} <span className={`text-xs ${dif < 0 ? 'text-red-700' : 'text-gray-500'}`}>{dif < 0 ? `faltan ${formatMoney(-dif)}` : dif > 0 ? `sobran ${formatMoney(dif)}` : 'completo'}</span></span>
+                  </p>
+                )
+              })}
+              <p className="mt-1 text-xs text-gray-500">Cada reparto aparta primero los impuestos. Cuando pagues, registra el pago como gasto desde esa cuenta.</p>
+            </section>
+          )}
           <p className="text-xs text-gray-500">Las fechas son las que se usan en general (ITBIS el 20 y anticipo el 15 del mes siguiente; si cae en fin de semana, el lunes). Confírmalas con tu contador. Esta pestaña solo calcula: no mueve dinero.</p>
 
           {admin && montos && (
