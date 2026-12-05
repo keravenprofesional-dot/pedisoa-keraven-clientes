@@ -6,13 +6,14 @@ import { formatMoney } from '../../utils/format'
 import { dinero, conSigno, TIPOS, ESTADOS, hoyRD, periodo, nombrePeriodo, nombreMes, dia, hora, mensaje, bajarHoja, imprimirReporte, verComprobante } from '../../utils/cartera'
 import { VentanaGasto, VentanaTransferir, VentanaDevolucion, VentanaReparto, pedirTexto } from './CarteraFormularios'
 import CarteraAjustes from './CarteraAjustes'
+import CarteraImpuestos from './CarteraImpuestos'
 
 // CARTERA FINANCIERA
 //   El dinero que de verdad entra (abonos confirmados) se reparte entre
 //   cuentas internas; de cada cuenta se gasta, se transfiere o se devuelve.
 //   Todo lo calcula y lo guarda la base (supabase/migrations/…cartera_financiera.sql).
 
-const VISTAS = [['resumen', 'Resumen'], ['movimientos', 'Movimientos'], ['reportes', 'Mes por mes'], ['ajustes', 'Cuentas y reglas']]
+const VISTAS = [['resumen', 'Resumen'], ['movimientos', 'Movimientos'], ['reportes', 'Mes por mes'], ['impuestos', 'Impuestos'], ['ajustes', 'Cuentas y reglas']]
 const PERIODOS = [['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes'], ['anio', 'Año']]
 
 export default function Cartera() {
@@ -89,6 +90,7 @@ export default function Cartera() {
           continuarReparto={(id) => setVentana({ tipo: 'reparto', id })} />
       )}
       {vista === 'reportes' && r && <MesPorMes r={r} version={version} />}
+      {vista === 'impuestos' && <CarteraImpuestos admin={admin} />}
       {vista === 'ajustes' && admin && r && <CarteraAjustes r={r} recargar={recargar} />}
 
       {ventana?.tipo === 'gasto' && <VentanaGasto cuentas={activas} alCerrar={cerrar} />}
