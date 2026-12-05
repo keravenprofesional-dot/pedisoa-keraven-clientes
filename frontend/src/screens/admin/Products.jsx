@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Upload, Download, Plus, Pencil, Trash2, AlertTriangle, Check, X } from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
+import { useAuth } from '../../context/AuthContext'
 import { formatMoney } from '../../utils/format'
 import { leerExcel, descargarExcel } from '../../utils/excel'
 import CampoFoto from '../../components/CampoFoto'
@@ -15,7 +16,9 @@ const COLUMNAS = {
   codigo: ['codigo', 'cod', 'clave'],
   nombre: ['producto', 'nombre', 'descripcion', 'articulo'],
   seccion: ['seccion', 'categoria', 'linea', 'grupo'],
-  precio: ['precio', 'preciord', 'preciords', 'valor', 'costo'],
+  precio: ['precio', 'preciord', 'preciords', 'valor'],
+  // Lo que le cuesta al dueño. Solo se lee si quien sube el Excel es el dueño.
+  costo: ['costo'],
   disponible: ['disponible', 'hay', 'existe', 'activo', 'enexistencia'],
 }
 const limpiaEncabezado = (s) => normalizar(s).toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -26,6 +29,8 @@ const aNumero = (v) => {
 }
 
 export default function Products() {
+  // El costo lo ve y lo pone SOLO el dueño (la base también lo cierra para los demás).
+  const { esSupremo } = useAuth()
   const [products, setProducts] = useState([])
   const [categories, setCategories] = useState([])
   // Lo que le cuesta cada producto a Keraven (tabla aparte: las clientas no la ven).
@@ -41,7 +46,7 @@ export default function Products() {
   const [aviso, setAviso] = useState('')
   const inputArchivo = useRef(null)
 
-  useEffect(() => { cargar() }, [])
+  useEffect(() => { cargar() }, [esSupremo]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function cargar() {
     const [{ data: p }, { data: c }] = await Promise.all([
@@ -51,8 +56,10 @@ export default function Products() {
     ])
     setProducts(p || [])
     setCategories(c || [])
-    const { data: cs } = await supabase.from('producto_costos').select('product_id, costo')
-    setCostos(Object.fromEntries((cs || []).map((x) => [x.product_id, Number(x.costo)])))
+    if (esSupremo) {
+      const { data: cs } = await supabase.from('producto_costos').select('product_id, costo')
+      setCostos(Object.fromEntries((cs || []).map((x) => [x.product_id, Number(x.costo)])))
+    }
     setMarcados(new Set())
   }
 
@@ -64,7 +71,7 @@ export default function Products() {
     setAviso('')
     const precio = aNumero(form.precio) ?? 0
     if (!form.nombre.trim()) return setAviso('Escribe el nombre del producto')
-    const costo = String(form.costo ?? '').trim() === '' ? null : aNumero(form.costo)
+    const costo = !esSupremo || String(form.costo ?? '').trim() === '' ? null : aNumero(form.costo)
     if (String(form.costo ?? '').trim() !== '' && (costo == null || costo < 0)) return setAviso('El costo no es válido')
     const datos = {
       nombre: form.nombre.trim(),
@@ -189,6 +196,8 @@ export default function Products() {
       const precioTxt = col.precio != null ? String(fila[col.precio] ?? '').trim() : ''
       const precio = precioTxt ? aNumero(precioTxt) : null
       const dispTxt = col.disponible != null ? String(fila[col.disponible] ?? '').trim() : ''
+      const costoTxt = esSupremo && col.costo != null ? String(fila[col.costo] ?? '').trim() : ''
+      const costo = costoTxt ? aNumero(costoTxt) : null
 
       const existente = (codigo && porCodigo.get(codigo.toUpperCase())) || porNombre.get(normalizar(nombre))
       if (!codigo) codigo = existente?.codigo || codigoUnico(nombre, usados)
@@ -198,12 +207,13 @@ export default function Products() {
       if (vistos.has(clave)) problema = 'Repetido en el Excel'
       else if (precioTxt && precio == null) problema = 'El precio no es un número'
       else if (precio != null && precio < 0) problema = 'El precio no puede ser negativo'
+      else if (costoTxt && (costo == null || costo < 0)) problema = 'El costo no es válido'
       else if (!existente && usados.has(clave) ) problema = 'Ese código ya es de otro producto'
       vistos.add(clave)
       if (!existente) usados.add(clave)
 
       items.push({
-        codigo, nombre, seccion, precio,
+        codigo, nombre, seccion, precio, costo,
         disponible: dispTxt ? esSi(dispTxt) : existente?.disponible ?? true,
         existente, problema,
       })
@@ -239,16 +249,27 @@ export default function Products() {
         precio: i.precio ?? i.existente.precio,
       }))
 
+      let creados = []
       if (nuevos.length) {
-        const { error } = await supabase.from('products').insert(nuevos)
+        const { data, error } = await supabase.from('products').insert(nuevos).select('id, codigo')
         if (error) throw new Error(error.message)
+        creados = data || []
       }
       if (cambios.length) {
         const { error } = await supabase.from('products').upsert(cambios)
         if (error) throw new Error(error.message)
       }
+      // El costo va en su tabla aparte (solo el dueño lo trae en el Excel).
+      const idNuevo = new Map(creados.map((p) => [String(p.codigo).toUpperCase(), p.id]))
+      const conCosto = buenos.filter((i) => i.costo != null)
+        .map((i) => ({ product_id: i.existente?.id || idNuevo.get(i.codigo.toUpperCase()), costo: i.costo }))
+        .filter((x) => x.product_id && x.costo !== costos[x.product_id])
+      if (conCosto.length) {
+        const { error } = await supabase.from('producto_costos').upsert(conCosto)
+        if (error) throw new Error('Los productos se subieron, pero los costos no: ' + error.message)
+      }
       setPrevia(null)
-      setAviso(`Listo: ${nuevos.length} producto(s) nuevo(s) y ${cambios.length} actualizado(s).`)
+      setAviso(`Listo: ${nuevos.length} producto(s) nuevo(s) y ${cambios.length} actualizado(s)${conCosto.length ? `; ${conCosto.length} costo(s) puestos` : ''}.`)
       cargar()
     } catch (err) {
       setAviso('No se pudo subir: ' + err.message)
@@ -363,7 +384,7 @@ export default function Products() {
                     <td className="p-2 font-mono font-bold text-petroleo">{i.codigo}</td>
                     <td className="p-2">{i.nombre}</td>
                     <td className="p-2 text-gray-500">{i.seccion || '—'}</td>
-                    <td className="p-2">{i.precio != null ? formatMoney(i.precio) : <span className="text-amber-600">sin precio</span>}</td>
+                    <td className="p-2">{i.precio != null ? formatMoney(i.precio) : <span className="text-amber-600">sin precio</span>}{i.costo != null && <span className="block text-[11px] text-gray-500">costo {formatMoney(i.costo)}</span>}</td>
                     <td className="p-2">{i.disponible ? 'Sí' : 'No'}</td>
                     <td className="p-2">{i.problema
                       ? <span className="text-red-600 font-medium">{i.problema}</span>
@@ -414,12 +435,12 @@ export default function Products() {
           <label className="text-sm">Precio (RD$)
             <input inputMode="decimal" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2" />
           </label>
-          <label className="text-sm">Costo (RD$) <span className="text-xs text-gray-400">· lo que te cuesta; el cliente no lo ve</span>
+          {esSupremo && <label className="text-sm">Costo (RD$) <span className="text-xs text-gray-400">· solo lo ves tú</span>
             <input inputMode="decimal" value={form.costo} onChange={(e) => setForm({ ...form, costo: e.target.value })} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2" />
             {aNumero(form.costo) > 0 && aNumero(form.precio) > 0 && (
               <span className="mt-1 block text-xs text-gray-500">Ganancia por unidad: {formatMoney(aNumero(form.precio) - aNumero(form.costo))} ({Math.round(((aNumero(form.precio) - aNumero(form.costo)) / aNumero(form.precio)) * 100)} %)</span>
             )}
-          </label>
+          </label>}
           <label className="text-sm md:col-span-2">Descripción (la que lee el cliente)
             <textarea rows={2} placeholder="Ej. Shampoo nutritivo de coco, para uso diario." value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2" />
           </label>
@@ -471,7 +492,7 @@ export default function Products() {
                   <span className="flex-1 min-w-[10rem]">{p.nombre}</span>
                   <span className={`w-28 text-right ${Number(p.precio) ? '' : 'text-amber-600 text-sm'}`}>
                     {Number(p.precio) ? formatMoney(p.precio) : 'sin precio'}
-                    <span className={`block text-[11px] ${costos[p.id] != null ? 'text-gray-500' : 'text-amber-600'}`}>{costos[p.id] != null ? `costo ${formatMoney(costos[p.id])}` : 'sin costo'}</span>
+                    {esSupremo && <span className={`block text-[11px] ${costos[p.id] != null ? 'text-gray-500' : 'text-amber-600'}`}>{costos[p.id] != null ? `costo ${formatMoney(costos[p.id])}` : 'sin costo'}</span>}
                   </span>
                   <button
                     onClick={() => alternarDisponible(p)}
